@@ -1,0 +1,62 @@
+name: Whoop → Tidbyt Refresh
+
+on:
+  schedule:
+    - cron: "0 * * * *" # Every hour
+  workflow_dispatch: # Allow manual trigger
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Pixlet
+        run: |
+          curl -LO https://github.com/tidbyt/pixlet/releases/download/v0.34.0/pixlet_0.34.0_linux_amd64.tar.gz
+          tar -xzf pixlet_0.34.0_linux_amd64.tar.gz
+          chmod +x pixlet
+          sudo mv pixlet /usr/local/bin/
+
+      - name: Refresh Whoop token
+        id: token
+        run: |
+          RESPONSE=$(curl -s -X POST "https://api.prod.whoop.com/oauth/oauth2/token" \
+            -H "Content-Type: application/x-www-form-urlencoded" \
+            -d "grant_type=refresh_token&client_id=${{ secrets.WHOOP_CLIENT_ID }}&client_secret=${{ secrets.WHOOP_CLIENT_SECRET }}&refresh_token=${{ secrets.WHOOP_REFRESH_TOKEN }}")
+
+          ACCESS_TOKEN=$(echo "$RESPONSE" | jq -r '.access_token // empty')
+          NEW_REFRESH_TOKEN=$(echo "$RESPONSE" | jq -r '.refresh_token // empty')
+
+          if [ -z "$ACCESS_TOKEN" ]; then
+            echo "ERROR: Token refresh failed: $RESPONSE"
+            exit 1
+          fi
+
+          echo "access_token=$ACCESS_TOKEN" >> "$GITHUB_OUTPUT"
+          echo "refresh_token=$NEW_REFRESH_TOKEN" >> "$GITHUB_OUTPUT"
+          echo "Token refreshed successfully"
+
+      - name: Update refresh token secret
+        if: steps.token.outputs.refresh_token != ''
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          gh secret set WHOOP_REFRESH_TOKEN --body "${{ steps.token.outputs.refresh_token }}"
+          echo "Refresh token updated in secrets"
+
+      - name: Render widget
+        run: |
+          pixlet render whoop.star "auth_token=${{ steps.token.outputs.access_token }}"
+          echo "Widget rendered successfully"
+
+      - name: Push to Tidbyt
+        run: |
+          pixlet push \
+            --api-token "${{ secrets.TIDBYT_API_KEY }}" \
+            --installation-id whoopTracker \
+            "${{ secrets.TIDBYT_DEVICE_ID }}" \
+            whoop.webp
+          echo "Pushed to Tidbyt successfully"

@@ -1,0 +1,12 @@
+# Secrets & tokens
+.whoop_tokens.json
+oauth_helper.py
+
+# Build output
+*.webp
+
+# Logs
+refresh.log
+
+# Local scripts with embedded secrets
+refresh_and_push.sh
